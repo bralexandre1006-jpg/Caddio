@@ -32,3 +32,32 @@ jobs:
           name: caddio-essai
           path: app/build/outputs/apk/essai/*.apk
           if-no-files-found: error
+
+  # Publie l'APK d'essai une seule fois par versionName.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: caddio-essai
+      - name: Release d'essai
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          tag="v$version-essai"
+          if gh api "repos/$GH_REPO/releases/tags/$tag" --silent 2>/dev/null; then
+            echo "$tag existe déjà, rien à publier."
+            exit 0
+          fi
+          mv app-essai.apk "Caddio-essai-$version.apk"
+          gh release create "$tag" "Caddio-essai-$version.apk" --target "$GITHUB_SHA" --prerelease \
+            --title "Caddio $version (essai)" \
+            --notes "Version d'essai, installée sous le nom « Caddio essai ». Android 8 ou plus récent."

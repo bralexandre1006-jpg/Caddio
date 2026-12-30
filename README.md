@@ -9,7 +9,7 @@ Liste de courses Android en forme de ticket de caisse.
 | Stack | Kotlin 2.2, Jetpack Compose, sans WebView ni serveur |
 | applicationId | `fr.caddio.app` (principale), `fr.caddio.app.essai` (essai, s'installe à côté) |
 | Android | minSdk 26, targetSdk 36 |
-| Workflow | `.github/workflows/android.yml` : tests puis APK d'essai en artifact, à chaque push sur `main` ou `claude/**` |
+| Workflow | `.github/workflows/android.yml` : tests, APK d'essai en artifact, puis Release d'essai si le `versionName` est nouveau, à chaque push sur `main` ou `claude/**` |
 | Version | `versionName` à la main dans `app/build.gradle.kts`, `versionCode` = numéro du run GitHub Actions |
 | Données | `files/tickets.json`, écriture atomique (`TicketStore.kt`) |
 | Signature essai | `app/essai.keystore`, clé publique réservée à l'APK d'essai |

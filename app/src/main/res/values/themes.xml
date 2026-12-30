@@ -1,0 +1,15 @@
+<resources>
+    <color name="noir">#000000</color>
+
+    <style name="Theme.Caddio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/noir</item>
+        <!-- L'écran de démarrage réapplique cette valeur en se fermant. -->
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.Caddio.Start" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/noir</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.Caddio</item>
+    </style>
+</resources>

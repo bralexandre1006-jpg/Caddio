@@ -72,6 +72,39 @@ class CaddioViewModel(app: Application) : AndroidViewModel(app) {
         return s.nextId
     }
 
+    /** Met une copie décochée de côté. Elle remplace celle du même nom. */
+    fun save(ticketId: Long) {
+        val s = state ?: return
+        val copy = s.tickets.find { it.id == ticketId }?.let { t ->
+            t.copy(id = s.nextId, items = t.items.map { it.copy(done = false) })
+        } ?: return
+        val at = s.saved.indexOfFirst { it.title.normalized() == copy.title.normalized() }
+        state = s.copy(
+            saved = if (at < 0) s.saved + copy else s.saved.toMutableList().apply { set(at, copy) },
+            nextId = s.nextId + 1,
+        )
+    }
+
+    fun restoreSaved(saved: List<Ticket>) {
+        state = state?.copy(saved = saved)
+    }
+
+    fun forget(savedId: Long) {
+        state = state?.let { s -> s.copy(saved = s.saved.filter { it.id != savedId }) }
+    }
+
+    /** Imprime un nouveau ticket à partir d'un ticket mis de côté. */
+    fun redo(saved: Ticket): Long {
+        val s = state ?: return -1
+        val items = saved.items.mapIndexed { i, item -> item.copy(id = s.nextId + 1 + i) }
+        val fresh = s.withNew(saved.title)
+        state = fresh.copy(
+            tickets = fresh.tickets.dropLast(1) + fresh.tickets.last().copy(items = items),
+            nextId = fresh.nextId + items.size,
+        )
+        return s.nextId
+    }
+
     /** Ajoute le texte tapé et renvoie les articles touchés. Un article déjà présent voit sa quantité monter. */
     fun add(ticketId: Long, text: String): List<Long> {
         val s = state ?: return emptyList()
@@ -103,6 +136,7 @@ class CaddioViewModel(app: Application) : AndroidViewModel(app) {
         edit(ticket) { t -> t.copy(items = t.items.toMutableList().apply { add(index.coerceIn(0, size), item) }) }
 
     fun rename(ticket: Long, title: String) = edit(ticket) { it.copy(title = title) }
+
     fun sortByAisle(on: Boolean) {
         state = state?.copy(byAisle = on)
     }

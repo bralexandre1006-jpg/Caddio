@@ -7,6 +7,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +65,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -104,6 +111,9 @@ class PaperState(inPlace: Boolean) {
     val printing = mutableStateMapOf<Long, Int>()
     var openQty by mutableStateOf<Long?>(null)
     var renames by mutableIntStateOf(0)
+
+    /** Zone du titre pendant qu'on le modifie, sinon null. */
+    var editedTitle: LayoutCoordinates? = null
 
     suspend fun print(ms: Int = 1200) {
         list.scrollToItem(0)
@@ -235,8 +245,19 @@ fun TicketPage(
         }
     }
 
+    val manager = LocalFocusManager.current
+    var page by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // Toucher ailleurs que sur le titre termine sa modification.
+    val endTitle = Modifier.onGloballyPositioned { page = it }.pointerInput(state) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val title = state.editedTitle?.takeIf { it.isAttached }
+            if (title != null && page?.localBoundingBoxOf(title, false)?.contains(down.position) == false) manager.clearFocus()
+        }
+    }
+
     PaperSheet(state) {
-        Column {
+        Column(endTitle) {
             Row(Modifier.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(Icons.previous, "Ticket précédent", enabled = index > 0) { actions.go(index - 1) }
                 Label("${index + 1}/$count", type(16, FontWeight.Bold))
@@ -288,6 +309,13 @@ private fun Head(ticket: Ticket, state: PaperState, actions: TicketActions) = Co
             state.renames = 0
         }
     }
+    // Fermer le clavier avec le geste retour laisse le champ actif : on le quitte nous-mêmes.
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(ime, density) {
+        snapshotFlow { ime.getBottom(density) > 0 }.collect { open -> if (!open && focused) manager.clearFocus() }
+    }
+    var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 18.dp)) {
         val size = minOf(34.dp, maxWidth / (maxOf(field.text.length, 8) * CHAR_WIDTH))
         BasicTextField(
@@ -306,6 +334,11 @@ private fun Head(ticket: Ticket, state: PaperState, actions: TicketActions) = Co
                 .onFocusChanged {
                     if (focused && !it.isFocused) actions.renameDone()
                     focused = it.isFocused
+                    state.editedTitle = place.takeIf { focused }
+                }
+                .onGloballyPositioned {
+                    place = it
+                    if (focused) state.editedTitle = it
                 }
                 .semantics { contentDescription = "Nom de la liste" },
             textStyle = type(34, FontWeight.ExtraBold, align = TextAlign.Center)

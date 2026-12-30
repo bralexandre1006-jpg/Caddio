@@ -5,15 +5,17 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +23,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -30,6 +35,7 @@ import fr.caddio.app.data.Ticket
 import fr.caddio.app.data.TicketStore
 import fr.caddio.app.ui.CaddioApp
 import fr.caddio.app.ui.ticketPicture
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -41,7 +47,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /** Parcours complets sur un écran aux proportions d'un grand téléphone récent. */
 @OptIn(ExperimentalRoborazziApi::class)
@@ -174,6 +179,93 @@ class AppTest {
         val png = app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
         File("build/captures/photo-envoyee.png").writeBytes(png)
         assertEquals(1082, BitmapFactory.decodeByteArray(png, 0, png.size).width)
+    }
+
+    @Test
+    fun `la ligne d'ajout se ferme après chaque ajout`() {
+        val field = { rule.onAllNodesWithContentDescription("Ajouter des articles") }
+        type("lait")
+        rule.waitForIdle()
+        field().assertCountEquals(0)
+        tool("Ajouter").performClick()
+        rule.waitForIdle()
+        field().assertCountEquals(1)
+        rule.onNodeWithText("PAIN").performClick()
+        rule.waitForIdle()
+        field().assertCountEquals(0)
+        assertEquals(listOf("Lait", "Pain"), vm.state!!.tickets.single().items.map { it.name })
+    }
+
+    @Test
+    fun `un ticket enregistré se refait décoché`() {
+        type("2 lait, pain")
+        row("PAIN").performClick()
+        repeat(2) {
+            tool("Options").performClick()
+            rule.onNodeWithText("Enregistrer pour le refaire").performClick()
+            rule.waitForIdle()
+        }
+        assertEquals("un seul par nom", 1, vm.state!!.saved.size)
+        shot("13-enregistre")
+        tool("Ticket suivant").performClick()
+        shot("14-tickets-enregistres")
+        rule.onNodeWithText("Lait, Pain").performClick()
+        rule.waitForIdle()
+        val (first, second) = vm.state!!.tickets
+        assertEquals("Mes courses", second.title)
+        assertEquals(listOf("Lait" to 2, "Pain" to 1), second.items.map { it.name to it.qty })
+        assertTrue(second.items.none { it.done } && first.items.last().done)
+        val ids = vm.state!!.run { (tickets + saved).flatMap { t -> t.items.map { it.id } + t.id } }
+        assertTrue("$ids", second.items.none { it.id in first.items.map { i -> i.id } } && ids.all { it < vm.state!!.nextId })
+        shot("15-refait")
+
+        tool("Ticket suivant").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Supprimer Mes courses").performClick()
+        rule.waitForIdle()
+        assertTrue(vm.state!!.saved.isEmpty())
+        rule.onNodeWithText("Annuler").performClick()
+        rule.waitForIdle()
+        assertEquals(1, vm.state!!.saved.size)
+    }
+
+    @Test
+    fun `le curseur du titre part quand on a fini`() {
+        type("lait")
+        val title = rule.onNodeWithContentDescription("Nom de la liste")
+        fun edit() {
+            title.performClick()
+            rule.waitForIdle()
+            title.assertIsFocused()
+        }
+        edit()
+        title.performImeAction()
+        rule.waitForIdle()
+        title.assertIsNotFocused()
+
+        edit()
+        title.performClick()
+        rule.waitForIdle()
+        title.assertIsFocused()
+        row("LAIT").performClick()
+        rule.waitForIdle()
+        title.assertIsNotFocused()
+        row("LAIT").assertIsOn()
+
+        edit()
+        keyboard(600)
+        title.assertIsFocused()
+        keyboard(0)
+        title.assertIsNotFocused()
+    }
+
+    /** Annonce à l'app la hauteur du clavier, comme le ferait Android. */
+    private fun keyboard(height: Int) {
+        rule.runOnUiThread {
+            val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height)).build()
+            ViewCompat.dispatchApplyWindowInsets(rule.activity.findViewById(android.R.id.content), insets)
+        }
+        rule.waitForIdle()
     }
 
     @Test

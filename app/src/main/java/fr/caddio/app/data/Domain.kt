@@ -63,6 +63,8 @@ data class CaddioState(
     val nextId: Long = 1,
     val nextNumber: Int = 1,
     val byAisle: Boolean = true,
+    /** Tickets mis de côté pour être réimprimés, un seul par nom. */
+    val saved: List<Ticket> = emptyList(),
 )
 
 private val accents = Regex("\\p{Mn}+")

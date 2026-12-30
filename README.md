@@ -11,7 +11,7 @@ Liste de courses Android en forme de ticket de caisse.
 | Android | minSdk 26, targetSdk 36 |
 | Workflow | `.github/workflows/android.yml` : tests, APK en artifact, puis Release si le `versionName` est nouveau, à chaque push sur `main` ou `claude/**` |
 | Version | `versionName` à la main dans `app/build.gradle.kts`, `versionCode` = numéro du run GitHub Actions |
-| Données | `files/tickets.json`, écriture atomique (`TicketStore.kt`) |
+| Données | tickets et tickets enregistrés dans `files/tickets.json`, écriture atomique (`TicketStore.kt`) |
 | Partage | photo PNG du ticket dans `cache/partage`, via FileProvider (`TicketPicture.kt`) |
 | Signature essai | `app/essai.keystore`, clé publique réservée à `fr.caddio.app.essai` |
 | Signature principale | à définir. Le build `release` lit `CADDIO_KEYSTORE`, `CADDIO_STORE_PASSWORD`, `CADDIO_KEY_ALIAS` et `CADDIO_KEY_PASSWORD` |

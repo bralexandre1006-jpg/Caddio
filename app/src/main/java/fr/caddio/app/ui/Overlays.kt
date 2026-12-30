@@ -84,13 +84,14 @@ private fun Choice(first: String, second: String, isFirst: Boolean, onChange: (B
 }
 
 @Composable
-fun MenuScreen(onClose: () -> Unit, byAisle: Boolean, onSort: (Boolean) -> Unit, onRename: () -> Unit, onUncheck: () -> Unit, onTear: () -> Unit) = RedScreen("Options", onClose) {
+fun MenuScreen(onClose: () -> Unit, byAisle: Boolean, onSort: (Boolean) -> Unit, onRename: () -> Unit, onSave: () -> Unit, onUncheck: () -> Unit, onTear: () -> Unit) = RedScreen("Options", onClose) {
     Spacer(Modifier.weight(1f))
     Column(Modifier.padding(14.dp), Arrangement.spacedBy(10.dp)) {
         Label("Tri de toutes les listes", type(16, FontWeight.Bold, Paper), Modifier.padding(start = 6.dp))
         Choice("Par rayon", "Sans tri", byAisle, onSort)
         Label("Ce ticket", type(16, FontWeight.Bold, Paper), Modifier.padding(start = 6.dp, top = 18.dp))
         BigButton("Renommer", Modifier.fillMaxWidth(), Paper, Ink, onRename)
+        BigButton("Enregistrer pour le refaire", Modifier.fillMaxWidth(), Paper, Ink, onSave)
         BigButton("Tout décocher", Modifier.fillMaxWidth(), Paper, Ink, onUncheck)
         BigButton("Déchirer le ticket", Modifier.fillMaxWidth(), onClick = onTear)
     }

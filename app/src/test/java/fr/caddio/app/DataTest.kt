@@ -47,6 +47,7 @@ class DataTest {
         assertNull(store.load())
         val state = CaddioState(
             listOf(Ticket(1, 42, "Apéro « samedi »", 123L, listOf(Item(2, "Œufs", 12, true), Item(3, "Pain")))), 4, 43, false,
+            listOf(Ticket(9, 40, "Semaine", 1L, listOf(Item(10, "Riz", 2)))),
         )
         store.save(state)
         assertEquals(state, store.load())

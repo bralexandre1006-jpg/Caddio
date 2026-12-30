@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -26,6 +27,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -47,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -107,12 +111,12 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
     }
     BackHandler(tools.open != null) { tools.close() }
 
-    fun create() {
-        val p = paper(vm.newTicket(), false)
+    fun open(id: Long, rename: Boolean) {
+        val p = paper(id, false)
         pager.requestScrollToPage((vm.state?.tickets?.size ?: 1) - 1)
         scope.launch {
             p.print(850)
-            p.renames++
+            if (rename) p.renames++
         }
     }
 
@@ -148,7 +152,18 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
             HorizontalPager(pager, pageSpacing = 18.dp, beyondViewportPageCount = 1, key = { ticketAt(it)?.id ?: -1L }) { i ->
                 val ticket = tickets.getOrNull(i)
                 if (ticket == null) {
-                    NewTicketPage(tickets.isNotEmpty(), { scope.launch { pager.animateScrollToPage(i - 1) } }) { create() }
+                    NewTicketPage(
+                        tickets.isNotEmpty(),
+                        state.saved,
+                        onBack = { scope.launch { pager.animateScrollToPage(i - 1) } },
+                        onNew = { open(vm.newTicket(), true) },
+                        onRedo = { view.tap(); open(vm.redo(it), false) },
+                        onForget = { gone ->
+                            val before = state.saved
+                            vm.forget(gone.id)
+                            notice = Notice("${gone.title} supprimé", "Annuler") { vm.restoreSaved(before) }
+                        },
+                    )
                 } else {
                     val p = remember(ticket.id) { paper(ticket.id, vm.printed || i > 0) }
                     val isCurrent = i == pager.currentPage
@@ -206,6 +221,14 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
                 state.byAisle,
                 onSort = { view.tap(); vm.sortByAisle(it) },
                 onRename = { close(); paper(ticket.id).renames++ },
+                onSave = {
+                    close()
+                    notice = if (ticket.items.isEmpty()) Notice("Rien à enregistrer, le ticket est vide") else {
+                        val before = state.saved
+                        vm.save(ticket.id)
+                        Notice("Enregistré dans Nouveau ticket", "Annuler") { vm.restoreSaved(before) }
+                    }
+                },
                 onUncheck = { close(); reprint(ticket.id) },
                 onTear = { close(); tear(ticket) },
             )
@@ -215,18 +238,52 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
 }
 
 @Composable
-private fun NewTicketPage(hasPrevious: Boolean, onBack: () -> Unit, onNew: () -> Unit) = PaperSheet(null) {
-    if (hasPrevious) IconButton(Icons.previous, "Ticket précédent", Modifier.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp), onClick = onBack)
-    Column(
-        Modifier.align(Alignment.Center).padding(28.dp).fillMaxWidth().press(onClick = onNew).drawBehind {
-            val dash = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 7.dp.toPx()))
-            drawRoundRect(Ink, cornerRadius = CornerRadius(36.dp.toPx()), style = Stroke(3.dp.toPx(), pathEffect = dash))
-        }.padding(vertical = 48.dp),
-        Arrangement.spacedBy(18.dp),
-        Alignment.CenterHorizontally,
-    ) {
-        Glyph(Icons.plus, Ink, size = 52.dp)
-        Label("NOUVEAU TICKET", type(22, FontWeight.ExtraBold))
+private fun NewTicketPage(
+    hasPrevious: Boolean,
+    saved: List<Ticket>,
+    onBack: () -> Unit,
+    onNew: () -> Unit,
+    onRedo: (Ticket) -> Unit,
+    onForget: (Ticket) -> Unit,
+) = PaperSheet(null) {
+    Column {
+        Box(Modifier.statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).heightIn(min = 48.dp)) {
+            if (hasPrevious) IconButton(Icons.previous, "Ticket précédent", onClick = onBack)
+        }
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = WindowInsets.navigationBars.asPaddingValues(),
+            verticalArrangement = if (saved.isEmpty()) Arrangement.Center else Arrangement.Top,
+        ) {
+            item(key = "nouveau") {
+                Column(
+                    Modifier.padding(28.dp).fillMaxWidth().press(onClick = onNew).drawBehind {
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 7.dp.toPx()))
+                        drawRoundRect(Ink, cornerRadius = CornerRadius(36.dp.toPx()), style = Stroke(3.dp.toPx(), pathEffect = dash))
+                    }.padding(vertical = if (saved.isEmpty()) 48.dp else 26.dp),
+                    Arrangement.spacedBy(18.dp),
+                    Alignment.CenterHorizontally,
+                ) {
+                    Glyph(Icons.plus, Ink, size = 52.dp)
+                    Label("NOUVEAU TICKET", type(22, FontWeight.ExtraBold))
+                }
+            }
+            if (saved.isNotEmpty()) item(key = "titre") {
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    CutLine(Modifier.padding(bottom = 14.dp))
+                    Label("TICKETS ENREGISTRÉS", type(14, FontWeight.ExtraBold), Modifier.padding(bottom = 4.dp).semantics { heading() })
+                }
+            }
+            items(saved, { it.id }) { ticket ->
+                Row(Modifier.animateItem().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).press { onRedo(ticket) }.heightIn(min = 64.dp).padding(vertical = 8.dp), Arrangement.Center) {
+                        Label(ticket.title.uppercase(), type(19, FontWeight.SemiBold), maxLines = 1)
+                        Label(ticket.items.joinToString(", ") { it.name }, type(14, color = Dim), maxLines = 1)
+                    }
+                    IconButton(Icons.bin, "Supprimer ${ticket.title}") { onForget(ticket) }
+                }
+            }
+        }
     }
 }
 

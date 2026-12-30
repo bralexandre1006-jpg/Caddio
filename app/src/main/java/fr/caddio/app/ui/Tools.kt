@@ -61,11 +61,11 @@ class Tools(open: Tool? = null, text: String = "") {
 
     fun toggle(tool: Tool) = if (open == tool) close() else show(tool)
 
-    /** Ajoute ce qui est tapé. Renvoie faux s'il n'y a rien. */
+    /** Ajoute ce qui est tapé puis se ferme. Renvoie faux s'il n'y a rien. */
     fun submit(add: (String) -> Unit): Boolean {
         val typed = text
         if (typed.isBlank()) return false
-        text = ""
+        close()
         add(typed)
         return true
     }
@@ -135,7 +135,7 @@ fun ToolSlot(tools: Tools, ticket: Ticket, current: Boolean, onAdd: (String) -> 
                     Box(
                         Modifier.press {
                             val before = tools.text.substringBeforeLast(',', "")
-                            tools.text = ""
+                            tools.close()
                             onAdd(if (before.isBlank()) word else "$before, $word")
                         }.heightIn(min = 48.dp).padding(vertical = 4.dp).border(2.5.dp, Ink, Pill).padding(horizontal = 16.dp),
                         Alignment.Center,

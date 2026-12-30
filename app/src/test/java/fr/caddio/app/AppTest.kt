@@ -2,6 +2,8 @@ package fr.caddio.app
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -10,6 +12,9 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -20,9 +25,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import fr.caddio.app.data.Item
+import fr.caddio.app.data.Ticket
 import fr.caddio.app.data.TicketStore
 import fr.caddio.app.ui.CaddioApp
+import fr.caddio.app.ui.ticketPicture
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -62,9 +72,25 @@ class AppTest {
     }
     private fun capture(name: String) = rule.onRoot().captureRoboImage("build/captures/$name.png")
     private fun type(text: String) {
+        if (rule.onAllNodesWithContentDescription("Ajouter des articles").fetchSemanticsNodes().isEmpty())
+            tool("Ajouter").performClick()
         rule.onNodeWithContentDescription("Ajouter des articles").performTextInput(text)
         rule.onNodeWithContentDescription("Ajouter des articles").performImeAction()
         rule.waitForIdle()
+    }
+    /** Les tickets voisins, hors écran, ont les mêmes boutons. */
+    private fun tool(name: String): SemanticsNodeInteraction {
+        val all = rule.onAllNodesWithContentDescription(name)
+        val width = rule.onAllNodes(isRoot())[0].fetchSemanticsNode().size.width
+        val i = all.fetchSemanticsNodes().indexOfFirst { it.positionInRoot.x >= 0 && it.positionInRoot.x < width }
+        return all[i]
+    }
+
+    /** La photo se dessine sur un autre fil. */
+    private fun picture() {
+        rule.waitForIdle()
+        rule.waitUntil(5000) { rule.onAllNodesWithContentDescription("Photo du ticket", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(700)
     }
     private fun row(name: String) = rule.onNode(isToggleable() and hasText(name))
     private val items get() = vm.state!!.tickets.first().items
@@ -76,7 +102,12 @@ class AppTest {
         assertEquals(listOf("Lait", "Tomates", "Éponges", "Pâtes"), items.map { it.name })
         shot("2-rayons")
 
-        rule.onNodeWithText("SANS TRI").performClick()
+        tool("Options").performClick()
+        shot("11-options")
+        rule.onNodeWithText("Sans tri").performClick()
+        rule.onNodeWithContentDescription("Fermer").performClick()
+        rule.waitForIdle()
+        assertFalse(vm.state!!.byAisle)
         row("TOMATES").performClick()
         row("TOMATES").assertIsOn()
         rule.onNodeWithContentDescription("Quantité 3 pour Pâtes, modifier").performClick()
@@ -94,7 +125,7 @@ class AppTest {
         rule.waitForIdle()
         row("LAIT").assertIsOff()
 
-        rule.onNodeWithContentDescription("Options").performClick()
+        tool("Options").performClick()
         rule.onNodeWithText("Déchirer le ticket").performClick()
         rule.waitForIdle()
         assertTrue(vm.state!!.tickets.isEmpty())
@@ -118,24 +149,57 @@ class AppTest {
     }
 
     @Test
-    fun `partager envoie le texte à Android`() {
+    fun `partager envoie une photo du ticket`() {
         type("2 lait, tomates, baguette, fromage de chèvre du marché très long, 12 œufs")
         shot("6-nom-long")
         row("TOMATES").performClick()
-        rule.onNodeWithContentDescription("Partager").performClick()
-        rule.waitForIdle()
+        tool("Partager").performClick()
+        picture()
         shot("7-partage")
-        rule.onNodeWithText("QR code").performClick()
-        rule.waitForIdle()
-        Thread.sleep(300)
-        rule.waitForIdle()
+        rule.onNodeWithText("Tout le ticket").performClick()
+        picture()
+        shot("7b-tout")
+        rule.onNodeWithText("Ajouter un QR code").performClick()
+        picture()
         shot("8-qr")
-        rule.onNodeWithText("Envoyer (WhatsApp, SMS)").performClick()
-        rule.waitForIdle()
-        val chooser = shadowOf(app).nextStartedActivity
+        rule.onNodeWithText("Envoyer la photo").performClick()
+        var chooser: Intent? = null
+        rule.waitUntil(5000) { shadowOf(app).nextStartedActivity?.also { chooser = it } != null }
         @Suppress("DEPRECATION")
-        val sent = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!.getStringExtra(Intent.EXTRA_TEXT)!!
-        assertTrue(sent, sent.contains("[ ] Lait ×2") && "Tomates" !in sent)
+        val sent = chooser!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals("image/png", sent.type)
+        assertNull(sent.getStringExtra(Intent.EXTRA_TEXT))
+        @Suppress("DEPRECATION")
+        val uri = sent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
+        val png = app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        File("build/captures/photo-envoyee.png").writeBytes(png)
+        assertEquals(1082, BitmapFactory.decodeByteArray(png, 0, png.size).width)
+    }
+
+    @Test
+    fun `la recherche filtre ce ticket et regarde les autres`() {
+        type("lait, pain, tomates")
+        vm.add(vm.newTicket(), "lait de coco, chips")
+        rule.waitForIdle()
+        tool("Rechercher").performClick()
+        rule.onNodeWithContentDescription("Chercher un article").performTextInput("LAI")
+        rule.waitForIdle()
+        shot("12-recherche")
+        row("LAIT").assertIsDisplayed()
+        rule.onAllNodes(isToggleable() and hasText("PAIN")).assertCountEquals(0)
+        rule.onNodeWithText("Lait de coco").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        row("LAIT DE COCO").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Chercher un article").performTextInput("zzz")
+        rule.waitForIdle()
+        rule.onNodeWithText("RIEN TROUVÉ").assertIsDisplayed()
+    }
+
+    @Test
+    fun `une très longue liste tient dans la photo`() {
+        val long = Ticket(9, 9, "Mariage", 0, List(400) { Item(it + 10L, "Article numéro $it", 1 + it % 9, it % 3 == 0) })
+        val image = ticketPicture(app, long, byAisle = false, onlyLeft = false, qr = null)
+        assertTrue("${image.width}x${image.height}", image.height in 11_900..12_001)
     }
 
     @Test

@@ -39,13 +39,13 @@ class TicketStore(private val file: File) {
             .put("version", 1)
             .put("nextId", state.nextId)
             .put("nextNumber", state.nextNumber)
+            .put("byAisle", state.byAisle)
             .put("tickets", JSONArray(state.tickets.map { t ->
                 JSONObject()
                     .put("id", t.id)
                     .put("number", t.number)
                     .put("title", t.title)
                     .put("createdAt", t.createdAt)
-                    .put("byAisle", t.byAisle)
                     .put("items", JSONArray(t.items.map { i ->
                         JSONObject().put("id", i.id).put("name", i.name).put("qty", i.qty).put("done", i.done)
                     }))
@@ -54,6 +54,8 @@ class TicketStore(private val file: File) {
 
         fun decode(text: String): CaddioState {
             val root = JSONObject(text)
+            // Avant la 1.1, le tri était enregistré ticket par ticket.
+            val sorted = root.getJSONArray("tickets").objects().map { it.optBoolean("byAisle", true) }
             return CaddioState(
                 tickets = root.getJSONArray("tickets").objects().map { t ->
                     Ticket(
@@ -61,7 +63,6 @@ class TicketStore(private val file: File) {
                         number = t.getInt("number"),
                         title = t.getString("title"),
                         createdAt = t.getLong("createdAt"),
-                        byAisle = t.getBoolean("byAisle"),
                         items = t.getJSONArray("items").objects().map { i ->
                             Item(i.getLong("id"), i.getString("name"), i.getInt("qty"), i.getBoolean("done"))
                         },
@@ -69,6 +70,7 @@ class TicketStore(private val file: File) {
                 },
                 nextId = root.getLong("nextId"),
                 nextNumber = root.getInt("nextNumber"),
+                byAisle = root.optBoolean("byAisle", sorted.isEmpty() || sorted.any { it }),
             )
         }
 

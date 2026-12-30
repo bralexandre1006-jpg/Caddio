@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -47,11 +46,13 @@ fun DrawScope.teeth(y: Float, up: Boolean, color: Color) {
 
 @Composable
 fun CutLine(modifier: Modifier = Modifier) = Spacer(
-    modifier.fillMaxWidth().height(2.dp).drawBehind {
-        val y = size.height / 2
-        drawLine(Ink, Offset(0f, y), Offset(size.width, y), size.height, pathEffect = PathEffect.dashPathEffect(floatArrayOf(9.dp.toPx(), 6.dp.toPx())))
-    },
+    modifier.fillMaxWidth().height(2.dp).drawBehind { cutLine() },
 )
+
+fun DrawScope.cutLine() {
+    val y = size.height / 2
+    drawLine(Ink, Offset(0f, y), Offset(size.width, y), size.height, pathEffect = PathEffect.dashPathEffect(floatArrayOf(9.dp.toPx(), 6.dp.toPx())))
+}
 
 fun DrawScope.dots() {
     var x = 4.dp.toPx()
@@ -94,24 +95,22 @@ fun DrawScope.markerStrike(seed: Long, left: Float, right: Float, top: Float, bo
     }
 }
 
-private class Bar(val x: Float, val w: Float)
-
 /** Code-barres propre à chaque ticket, qui se remplit avec les articles pris. */
+fun DrawScope.barcode(seed: Int, fraction: Float) {
+    val rnd = Random(seed * 104729)
+    val parts = List(42) { (1 + rnd.nextInt(3)) to (1 + rnd.nextInt(2)) }
+    val unit = size.width / (parts.sumOf { it.first + it.second } - parts.last().second)
+    val on = (fraction * parts.size).roundToInt()
+    var x = 0f
+    parts.forEachIndexed { i, (w, gap) ->
+        val h = if (i < on) size.height else size.height * .72f
+        drawRect(if (i < on) Ink else Color(0xFFD8D8D8), Offset(x, size.height - h), Size(w * unit, h))
+        x += (w + gap) * unit
+    }
+}
+
 @Composable
 fun Barcode(seed: Int, fraction: Float, height: Dp, modifier: Modifier = Modifier) {
-    val bars = remember(seed) {
-        val rnd = Random(seed * 104729)
-        val parts = List(42) { (1 + rnd.nextInt(3)) to (1 + rnd.nextInt(2)) }
-        val total = parts.sumOf { it.first + it.second }.toFloat()
-        var x = 0f
-        parts.map { (w, gap) -> Bar(x / total, w / total).also { x += w + gap } }
-    }
     val shown by animateFloatAsState(fraction, tween(420), label = "code-barres")
-    Canvas(modifier.fillMaxWidth().height(height)) {
-        val on = (shown * bars.size).roundToInt()
-        bars.forEachIndexed { i, b ->
-            val h = if (i < on) size.height else size.height * .72f
-            drawRect(if (i < on) Ink else Color(0xFFD8D8D8), Offset(b.x * size.width, size.height - h), Size(b.w * size.width, h))
-        }
-    }
+    Canvas(modifier.fillMaxWidth().height(height)) { barcode(seed, shown) }
 }

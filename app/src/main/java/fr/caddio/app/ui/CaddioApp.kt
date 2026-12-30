@@ -15,12 +15,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -30,6 +35,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +71,7 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
     val view = LocalView.current
     val focus = LocalFocusManager.current
     var panel by remember { mutableStateOf<Panel?>(null) }
+    val tools = rememberSaveable(saver = Tools.Saver) { Tools() }
     var notice by remember { mutableStateOf<Notice?>(null) }
 
     fun paper(id: Long, inPlace: Boolean = true) = papers.getOrPut(id) { PaperState(inPlace) }
@@ -85,6 +92,7 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
     LaunchedEffect(darkIcons) {
         (view.context as? Activity)?.window?.let {
             WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = darkIcons
+            WindowCompat.getInsetsController(it, view).isAppearanceLightNavigationBars = darkIcons
         }
     }
     LaunchedEffect(notice) {
@@ -93,17 +101,19 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
             notice = null
         }
     }
-    LaunchedEffect(pager.currentPage) { papers.values.forEach { it.openQty = null } }
+    LaunchedEffect(pager.currentPage) {
+        if (tools.open == Tool.ADD) tools.close()
+        papers.values.forEach { it.openQty = null }
+    }
+    BackHandler(tools.open != null) { tools.close() }
 
-    fun create(rename: Boolean): Long {
-        val id = vm.newTicket()
-        val p = paper(id, false)
+    fun create() {
+        val p = paper(vm.newTicket(), false)
         pager.requestScrollToPage((vm.state?.tickets?.size ?: 1) - 1)
         scope.launch {
             p.print(850)
-            if (rename) p.renames++
+            p.renames++
         }
-        return id
     }
 
     fun tear(ticket: Ticket) {
@@ -111,6 +121,7 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
         val p = paper(ticket.id)
         if (index < 0 || p.rip.isRunning) return
         focus.clearFocus()
+        tools.close()
         scope.launch {
             view.thud()
             p.rip.animateTo(1f, tween(760, easing = LinearEasing))
@@ -133,21 +144,35 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
         scope.launch { paper(id).print() }
     }
 
-    Column(Modifier.fillMaxSize().widthIn(max = 600.dp)) {
-        Box(Modifier.weight(1f)) {
+    Box(Modifier.fillMaxSize().widthIn(max = 600.dp)) {
             HorizontalPager(pager, pageSpacing = 18.dp, beyondViewportPageCount = 1, key = { ticketAt(it)?.id ?: -1L }) { i ->
                 val ticket = tickets.getOrNull(i)
                 if (ticket == null) {
-                    NewTicketPage(tickets.isNotEmpty(), { scope.launch { pager.animateScrollToPage(i - 1) } }) { create(true) }
+                    NewTicketPage(tickets.isNotEmpty(), { scope.launch { pager.animateScrollToPage(i - 1) } }) { create() }
                 } else {
                     val p = remember(ticket.id) { paper(ticket.id, vm.printed || i > 0) }
-                    TicketPage(ticket, i, tickets.size, p, TicketActions(
+                    val isCurrent = i == pager.currentPage
+                    val query = if (isCurrent && tools.open == Tool.SEARCH) tools.text else ""
+                    val results = remember(query, tickets, state.byAisle) {
+                        if (query.isBlank()) null else found(tickets, i, state.byAisle, query)
+                    }
+                    TicketPage(ticket, i, tickets.size, state.byAisle, p, TicketActions(
                         go = { scope.launch { pager.animateScrollToPage(it) } },
-                        share = { focus.clearFocus(); panel = Panel.SHARE },
-                        menu = { focus.clearFocus(); panel = Panel.MENU },
+                        share = { tools.close(); focus.clearFocus(); panel = Panel.SHARE },
+                        menu = { tools.close(); focus.clearFocus(); panel = Panel.MENU },
                         rename = { vm.rename(ticket.id, it) },
                         renameDone = { if (ticketAt(i)?.title?.isBlank() == true) vm.rename(ticket.id, vm.defaultTitle()) },
-                        sort = { view.tap(); vm.sortByAisle(ticket.id, it) },
+                        named = { if (ticket.items.isEmpty()) tools.show(Tool.ADD) },
+                        add = { text ->
+                            view.tap()
+                            val ids = vm.add(ticket.id, text)
+                            vm.state?.let { s ->
+                                val updated = s.tickets.find { it.id == ticket.id } ?: return@let
+                                scope.launch { p.printLines(updated, s.byAisle, ids) }
+                            }
+                        },
+                        tear = { tear(ticket) },
+                        reprint = { reprint(ticket.id) },
                         toggle = { view.tap(); vm.toggle(ticket.id, it.id) },
                         qty = { item, by -> view.tap(); vm.changeQty(ticket.id, item.id, by) },
                         remove = { item ->
@@ -159,23 +184,9 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
                                 vm.restoreItem(ticket.id, at, item)
                             }
                         },
-                    ))
+                    ), tools, isCurrent, results)
                 }
             }
-            Toast(notice, Modifier.align(Alignment.BottomCenter)) { notice = null }
-        }
-        BottomBar(
-            current,
-            onAdd = { text ->
-                val target = current?.id ?: create(false)
-                val ids = vm.add(target, text)
-                view.tap()
-                val updated = vm.state?.tickets?.find { it.id == target }
-                if (current != null && updated != null) scope.launch { paper(target).printLines(updated, ids) }
-            },
-            onTear = { current?.let(::tear) },
-            onReprint = { current?.let { reprint(it.id) } },
-        )
     }
 
     var lastPanel by remember { mutableStateOf(Panel.MENU) }
@@ -189,15 +200,18 @@ fun CaddioApp(vm: CaddioViewModel) = Box(Modifier.fillMaxSize().background(Color
         BackHandler(panel != null, close)
         val ticket = current ?: return@AnimatedVisibility
         when (lastPanel) {
-            Panel.SHARE -> ShareScreen(ticket, close) { notice = Notice(it) }
+            Panel.SHARE -> ShareScreen(ticket, state.byAisle, close) { notice = Notice(it) }
             Panel.MENU -> MenuScreen(
                 close,
+                state.byAisle,
+                onSort = { view.tap(); vm.sortByAisle(it) },
                 onRename = { close(); paper(ticket.id).renames++ },
                 onUncheck = { close(); reprint(ticket.id) },
                 onTear = { close(); tear(ticket) },
             )
         }
     }
+    Toast(notice, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) { notice = null }
 }
 
 @Composable

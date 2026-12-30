@@ -94,6 +94,8 @@ object Icons {
     val share = icon("M12 15V3M7 8l5-5 5 5M4 13v7h16v-7")
     val menu = icon("M4 6h16M4 12h16M4 18h16")
     val plus = icon("M12 4v16M4 12h16")
+    val search = icon("M10.5 4a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0 -13M15.6 15.6L20.5 20.5")
+    val check = icon("M5 12.5l4.5 5L19 7")
     val close = icon("M5 5l14 14M19 5L5 19")
     val bin = icon("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
 }

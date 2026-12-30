@@ -40,7 +40,7 @@ class CaddioViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { store.load() }
-            state = loaded ?: CaddioState(emptyList()).withNew("Mes courses", true)
+            state = loaded ?: CaddioState(emptyList()).withNew("Mes courses")
             snapshotFlow { state }.filterNotNull().drop(if (loaded == null) 0 else 1).conflate().collect { s ->
                 withContext(Dispatchers.IO) {
                     try {
@@ -53,8 +53,8 @@ class CaddioViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun CaddioState.withNew(title: String, byAisle: Boolean) = copy(
-        tickets = tickets + Ticket(nextId, nextNumber, title, System.currentTimeMillis(), byAisle),
+    private fun CaddioState.withNew(title: String) = copy(
+        tickets = tickets + Ticket(nextId, nextNumber, title, System.currentTimeMillis()),
         nextId = nextId + 1,
         nextNumber = nextNumber + 1,
     )
@@ -68,7 +68,7 @@ class CaddioViewModel(app: Application) : AndroidViewModel(app) {
 
     fun newTicket(): Long {
         val s = state ?: return -1
-        state = s.withNew(defaultTitle(), s.tickets.lastOrNull()?.byAisle ?: true)
+        state = s.withNew(defaultTitle())
         return s.nextId
     }
 
@@ -103,7 +103,10 @@ class CaddioViewModel(app: Application) : AndroidViewModel(app) {
         edit(ticket) { t -> t.copy(items = t.items.toMutableList().apply { add(index.coerceIn(0, size), item) }) }
 
     fun rename(ticket: Long, title: String) = edit(ticket) { it.copy(title = title) }
-    fun sortByAisle(ticket: Long, on: Boolean) = edit(ticket) { it.copy(byAisle = on) }
+    fun sortByAisle(on: Boolean) {
+        state = state?.copy(byAisle = on)
+    }
+
     fun uncheckAll(ticket: Long) = edit(ticket) { t -> t.copy(items = t.items.map { it.copy(done = false) }) }
 
     fun tear(ticket: Long) {

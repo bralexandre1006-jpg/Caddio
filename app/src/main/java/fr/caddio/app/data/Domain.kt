@@ -42,16 +42,16 @@ data class Ticket(
     val number: Int,
     val title: String,
     val createdAt: Long,
-    val byAisle: Boolean = true,
     val items: List<Item> = emptyList(),
 ) {
     val left: Int get() = items.count { !it.done }
     val complete: Boolean get() = items.isNotEmpty() && left == 0
 
-    fun sorted(): List<Item> = if (byAisle) items.sortedBy { it.aisle } else items
+    fun pick(byAisle: Boolean, onlyLeft: Boolean): List<Item> =
+        items.filter { !onlyLeft || !it.done }.let { l -> if (byAisle) l.sortedBy { it.aisle } else l }
 
-    fun asText(onlyLeft: Boolean): String {
-        val lines = sorted().filter { !onlyLeft || !it.done }.map {
+    fun asText(byAisle: Boolean, onlyLeft: Boolean): String {
+        val lines = pick(byAisle, onlyLeft).map {
             (if (it.done) "[x] " else "[ ] ") + it.name + if (it.qty > 1) " ×${it.qty}" else ""
         }
         return title + "\n" + lines.ifEmpty { listOf("Rien à prendre") }.joinToString("\n")
@@ -62,6 +62,7 @@ data class CaddioState(
     val tickets: List<Ticket>,
     val nextId: Long = 1,
     val nextNumber: Int = 1,
+    val byAisle: Boolean = true,
 )
 
 private val accents = Regex("\\p{Mn}+")

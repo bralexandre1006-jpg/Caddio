@@ -17,7 +17,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "1.0.0"
+        versionName = "1.1.0"
     }
 
     signingConfigs {
@@ -46,7 +46,6 @@ android {
         create("essai") {
             initWith(getByName("release"))
             applicationIdSuffix = ".essai"
-            versionNameSuffix = "-essai"
             signingConfig = signingConfigs.getByName("essai")
             matchingFallbacks += "release"
         }

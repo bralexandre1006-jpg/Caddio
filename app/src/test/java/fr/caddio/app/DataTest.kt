@@ -46,7 +46,7 @@ class DataTest {
         val store = TicketStore(file)
         assertNull(store.load())
         val state = CaddioState(
-            listOf(Ticket(1, 42, "Apéro « samedi »", 123L, false, listOf(Item(2, "Œufs", 12, true), Item(3, "Pain")))), 4, 43,
+            listOf(Ticket(1, 42, "Apéro « samedi »", 123L, listOf(Item(2, "Œufs", 12, true), Item(3, "Pain")))), 4, 43, false,
         )
         store.save(state)
         assertEquals(state, store.load())
@@ -56,9 +56,15 @@ class DataTest {
     }
 
     @Test
+    fun `les données de la version 1_0 restent lisibles`() {
+        val old = """{"version":1,"nextId":3,"nextNumber":2,"tickets":[{"id":1,"number":1,"title":"Mes courses","createdAt":5,"byAisle":false,"items":[{"id":2,"name":"Lait","qty":2,"done":true}]}]}"""
+        assertEquals(CaddioState(listOf(Ticket(1, 1, "Mes courses", 5, listOf(Item(2, "Lait", 2, true)))), 3, 2, false), TicketStore.decode(old))
+    }
+
+    @Test
     fun `le texte partagé suit le tri`() {
-        val t = Ticket(1, 1, "Courses", 0, true, listOf(Item(1, "Pâtes", 2), Item(2, "Tomates", 6, true), Item(3, "Lait")))
-        assertEquals("Courses\n[x] Tomates ×6\n[ ] Lait\n[ ] Pâtes ×2", t.asText(false))
-        assertEquals("Courses\n[ ] Pâtes ×2\n[ ] Lait", t.copy(byAisle = false).asText(true))
+        val t = Ticket(1, 1, "Courses", 0, listOf(Item(1, "Pâtes", 2), Item(2, "Tomates", 6, true), Item(3, "Lait")))
+        assertEquals("Courses\n[x] Tomates ×6\n[ ] Lait\n[ ] Pâtes ×2", t.asText(byAisle = true, onlyLeft = false))
+        assertEquals("Courses\n[ ] Pâtes ×2\n[ ] Lait", t.asText(byAisle = false, onlyLeft = true))
     }
 }

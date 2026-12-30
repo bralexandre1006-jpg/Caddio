@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Caddio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/noir</item>
+        <!-- L'écran de démarrage réapplique cette valeur en se fermant. -->
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

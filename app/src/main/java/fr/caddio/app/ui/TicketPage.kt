@@ -15,20 +15,24 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -80,6 +84,7 @@ import androidx.compose.ui.util.lerp
 import fr.caddio.app.data.Aisle
 import fr.caddio.app.data.Item
 import fr.caddio.app.data.Ticket
+import fr.caddio.app.data.normalized
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -112,22 +117,38 @@ sealed interface Line {
     val key: Any
 
     data object Head : Line { override val key = "tete" }
-    data object Sort : Line { override val key = "tri" }
     data object Blank : Line { override val key = "vierge" }
     data object Total : Line { override val key = "total" }
+    data object NotFound : Line { override val key = "introuvable" }
+    data class Elsewhere(val index: Int, val title: String, val names: String) : Line { override val key get() = "ailleurs-$index" }
     data class Section(val aisle: Aisle) : Line { override val key get() = aisle.name }
     data class Entry(val item: Item) : Line { override val key get() = item.id }
 }
 
-fun lines(t: Ticket): List<Line> = buildList {
-    add(Line.Head)
-    if (t.items.size > 1) add(Line.Sort)
-    if (t.items.isEmpty()) add(Line.Blank)
-    if (t.byAisle) t.items.groupBy { it.aisle }.toSortedMap().forEach { (aisle, items) ->
+private fun entries(items: List<Item>, byAisle: Boolean): List<Line> = buildList {
+    if (byAisle) items.groupBy { it.aisle }.toSortedMap().forEach { (aisle, group) ->
         add(Line.Section(aisle))
-        items.mapTo(this) { Line.Entry(it) }
-    } else t.items.mapTo(this) { Line.Entry(it) }
+        group.mapTo(this) { Line.Entry(it) }
+    } else items.mapTo(this) { Line.Entry(it) }
+}
+
+fun lines(t: Ticket, byAisle: Boolean): List<Line> = buildList {
+    add(Line.Head)
+    if (t.items.isEmpty()) add(Line.Blank)
+    addAll(entries(t.items, byAisle))
     add(Line.Total)
+}
+
+/** Résultats d'une recherche : ce ticket d'abord, puis les autres. */
+fun found(tickets: List<Ticket>, index: Int, byAisle: Boolean, query: String): List<Line> = buildList {
+    val word = query.normalized()
+    fun Ticket.hits() = items.filter { word in it.name.normalized() }
+    addAll(entries(tickets[index].hits(), byAisle))
+    tickets.forEachIndexed { i, t ->
+        val hits = if (i == index) emptyList() else t.hits()
+        if (hits.isNotEmpty()) add(Line.Elsewhere(i, t.title, hits.joinToString(", ") { it.name }))
+    }
+    if (isEmpty()) add(Line.NotFound)
 }
 
 /** Colle le total en bas de l'écran quand la liste est courte. */
@@ -145,7 +166,10 @@ class TicketActions(
     val menu: () -> Unit,
     val rename: (String) -> Unit,
     val renameDone: () -> Unit,
-    val sort: (Boolean) -> Unit,
+    val named: () -> Unit,
+    val add: (String) -> Unit,
+    val tear: () -> Unit,
+    val reprint: () -> Unit,
     val toggle: (Item) -> Unit,
     val qty: (Item, Int) -> Unit,
     val remove: (Item) -> Unit,
@@ -170,7 +194,9 @@ fun PaperSheet(state: PaperState?, content: @Composable BoxScope.() -> Unit) = B
             }
         }
         .drawWithContent {
+            // Ces dents sont hors écran au repos : on ne les voit que quand le ticket bouge.
             teeth(.5f, up = true, Paper)
+            teeth(size.height - .5f, up = false, Paper)
             drawRect(Paper)
             drawContent()
             val edge = Color.Black.copy(alpha = .07f)
@@ -179,16 +205,31 @@ fun PaperSheet(state: PaperState?, content: @Composable BoxScope.() -> Unit) = B
 ) { content() }
 
 @Composable
-fun TicketPage(ticket: Ticket, index: Int, count: Int, state: PaperState, actions: TicketActions) {
-    val rows = remember(ticket.items, ticket.byAisle) { lines(ticket) }
+fun TicketPage(
+    ticket: Ticket,
+    index: Int,
+    count: Int,
+    byAisle: Boolean,
+    state: PaperState,
+    actions: TicketActions,
+    tools: Tools,
+    current: Boolean,
+    results: List<Line>?,
+) {
+    val rows = results ?: remember(ticket.items, byAisle) { lines(ticket, byAisle) }
+    var ended by remember { mutableStateOf(ticket.complete) }
     val stamp = remember { Animatable(if (ticket.complete) 1f else 0f) }
     val view = LocalView.current
 
     LaunchedEffect(ticket.complete) {
-        if (!ticket.complete) stamp.snapTo(0f)
-        else if (stamp.value < 1f) {
+        if (!ticket.complete) {
+            ended = false
+            stamp.snapTo(0f)
+        } else if (stamp.value < 1f) {
             delay(560)
-            state.list.animateScrollToItem(rows.lastIndex)
+            ended = true
+            repeat(2) { withFrameNanos { } }
+            state.list.animateScrollToItem(state.list.layoutInfo.totalItemsCount - 1)
             launch { delay(170); view.thud(); state.shake.snapTo(0f); state.shake.animateTo(1f, tween(320, easing = LinearEasing)) }
             stamp.animateTo(1f, tween(300, easing = { it * it }))
         }
@@ -201,22 +242,27 @@ fun TicketPage(ticket: Ticket, index: Int, count: Int, state: PaperState, action
                 Label("${index + 1}/$count", type(16, FontWeight.Bold))
                 IconButton(Icons.next, "Ticket suivant") { actions.go(index + 1) }
                 Spacer(Modifier.weight(1f))
+                IconButton(Icons.search, "Rechercher") { tools.toggle(Tool.SEARCH) }
+                IconButton(Icons.plus, "Ajouter") { if (tools.open != Tool.ADD || !tools.submit(actions.add)) tools.toggle(Tool.ADD) }
                 IconButton(Icons.share, "Partager", onClick = actions.share)
                 IconButton(Icons.menu, "Options", onClick = actions.menu)
             }
-            LazyColumn(Modifier.fillMaxSize(), state.list, verticalArrangement = TotalAtBottom) {
+            ToolSlot(tools, ticket, current, actions.add)
+            val bottom = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues()
+            LazyColumn(Modifier.fillMaxSize(), state.list, bottom, verticalArrangement = if (results == null) TotalAtBottom else Arrangement.Top) {
                 items(rows, { it.key }, { it::class }) { line ->
                     when (line) {
                         Line.Head -> Head(ticket, state, actions)
-                        Line.Sort -> SortRow(ticket.byAisle, actions.sort, Modifier.slide(this))
-                        Line.Blank -> BlankNote()
+                        Line.Blank -> BlankNote { tools.show(Tool.ADD) }
+                        Line.NotFound -> Label("RIEN TROUVÉ", type(20, FontWeight.ExtraBold, align = TextAlign.Center), Modifier.fillMaxWidth().padding(34.dp))
+                        is Line.Elsewhere -> ElsewhereRow(line, Modifier.slide(this)) { actions.go(line.index) }
                         is Line.Section -> Label(
                             line.aisle.label.uppercase(),
                             type(14, FontWeight.ExtraBold),
                             Modifier.slide(this).padding(start = 20.dp, end = 20.dp, top = 14.dp).semantics { heading() },
                         )
                         is Line.Entry -> ItemRow(line.item, state, actions, Modifier.slide(this))
-                        Line.Total -> Total(ticket, { stamp.value }, Modifier.slide(this))
+                        Line.Total -> Total(ticket, { stamp.value }, ended, actions, Modifier.slide(this))
                     }
                 }
             }
@@ -268,7 +314,10 @@ private fun Head(ticket: Ticket, state: PaperState, actions: TicketActions) = Co
             cursorBrush = SolidColor(Marker),
             visualTransformation = Uppercase,
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions { manager.clearFocus() },
+            keyboardActions = KeyboardActions {
+                manager.clearFocus()
+                actions.named()
+            },
         )
     }
     val date = remember(ticket.createdAt) {
@@ -282,31 +331,19 @@ private fun Head(ticket: Ticket, state: PaperState, actions: TicketActions) = Co
 }
 
 @Composable
-private fun SortRow(byAisle: Boolean, onSort: (Boolean) -> Unit, modifier: Modifier) =
-    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 18.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label("TRI", type(15), Modifier.weight(1f))
-        for ((text, value) in listOf("PAR RAYON" to true, "SANS TRI" to false)) {
-            val on = byAisle == value
-            Box(
-                Modifier
-                    .selectable(on, remember { MutableInteractionSource() }, null, role = Role.RadioButton) { onSort(value) }
-                    .heightIn(min = 48.dp)
-                    .padding(horizontal = 2.dp),
-                Alignment.Center,
-            ) {
-                Label(
-                    text,
-                    type(15, if (on) FontWeight.ExtraBold else FontWeight.SemiBold, if (on) Paper else Dim),
-                    Modifier.background(if (on) Ink else Color.Transparent, Pill).padding(horizontal = 14.dp, vertical = 7.dp),
-                )
-            }
+private fun ElsewhereRow(line: Line.Elsewhere, modifier: Modifier, onClick: () -> Unit) =
+    Row(modifier.fillMaxWidth().press(onClick = onClick).heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Label("DANS " + line.title.uppercase(), type(14, FontWeight.ExtraBold), maxLines = 1)
+            Label(line.names, type(16), maxLines = 1)
         }
+        Glyph(Icons.next, Ink)
     }
 
 @Composable
-private fun BlankNote() = Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun BlankNote(onAdd: () -> Unit) = Column(Modifier.fillMaxWidth().press(onClick = onAdd).padding(horizontal = 28.dp, vertical = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     Label("TICKET VIERGE", type(20, FontWeight.ExtraBold), Modifier.padding(bottom = 8.dp))
-    Label("Tape tes articles en bas, séparés par des virgules.", type(16, align = TextAlign.Center))
+    Label("Appuie sur + pour noter tes articles.", type(16, align = TextAlign.Center))
 }
 
 @Composable
@@ -383,10 +420,10 @@ private fun StepButton(text: String, label: String, onClick: () -> Unit) = Box(
 ) { Label(text, type(20, FontWeight.Bold, Paper), Modifier.clearAndSetSemantics { }) }
 
 @Composable
-private fun Total(ticket: Ticket, stamp: () -> Float, modifier: Modifier) = Box(modifier.fillMaxWidth()) {
+private fun Total(ticket: Ticket, stamp: () -> Float, ended: Boolean, actions: TicketActions, modifier: Modifier) = Column(modifier.fillMaxWidth()) {
     val all = ticket.items.size
     val left = ticket.left
-    Column {
+    Box {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 16.dp)) {
             CutLine(Modifier.padding(bottom = 8.dp))
             for ((name, value) in listOf("ARTICLES" to all, "PRIS" to all - left)) {
@@ -402,9 +439,7 @@ private fun Total(ticket: Ticket, stamp: () -> Float, modifier: Modifier) = Box(
             Barcode(ticket.number, if (all == 0) 0f else (all - left).toFloat() / all, 64.dp)
             Label("CADDIO, MERCI ET À BIENTÔT", type(14, color = Dim, align = TextAlign.Center), Modifier.fillMaxWidth().padding(top = 12.dp))
         }
-        Spacer(Modifier.fillMaxWidth().height(Tooth / 2).background(Color.Black).drawBehind { teeth(-.5f, up = false, Paper) })
-    }
-    if (ticket.complete) Box(
+        if (ticket.complete) Box(
         Modifier
             .align(Alignment.Center)
             .graphicsLayer {
@@ -420,12 +455,17 @@ private fun Total(ticket: Ticket, stamp: () -> Float, modifier: Modifier) = Box(
             .border(6.dp, Marker)
             .padding(horizontal = 26.dp, vertical = 16.dp),
     ) { Label("C’EST BON", type(36, FontWeight.ExtraBold, Marker), maxLines = 1) }
+    }
+    if (ended && ticket.complete) Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp), Arrangement.spacedBy(10.dp)) {
+        BigButton("Déchirer", Modifier.weight(1f), Marker, onClick = actions.tear)
+        BigButton("Réimprimer", Modifier.weight(1f), Ink, onClick = actions.reprint)
+    }
 }
 
 /** Sorties d'imprimante pour les lignes qui viennent d'être ajoutées. */
-suspend fun PaperState.printLines(ticket: Ticket, ids: List<Long>) = coroutineScope {
+suspend fun PaperState.printLines(ticket: Ticket, byAisle: Boolean, ids: List<Long>) = coroutineScope {
     ids.forEachIndexed { i, id -> printing[id] = i }
-    val at = lines(ticket).indexOfFirst { it is Line.Entry && it.item.id == ids.firstOrNull() }
+    val at = lines(ticket, byAisle).indexOfFirst { it is Line.Entry && it.item.id == ids.firstOrNull() }
     // Laisse la liste se mesurer avec les nouvelles lignes avant de décider s'il faut défiler.
     repeat(2) { withFrameNanos { } }
     val visible = list.layoutInfo.visibleItemsInfo
